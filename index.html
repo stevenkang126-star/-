@@ -576,6 +576,9 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
         <button type="button" class="btn sm grow hidden" id="btn-sample-clear">샘플 지우기</button>
         <button type="button" class="btn sm grow" id="btn-member-csv">명단 CSV</button>
       </div>
+      <div class="row admin-only" style="margin-top:8px">
+        <button type="button" class="btn sm grow" id="btn-transfer" title="신우 정보와 출석 기록을 다른 반으로 옮깁니다 (총괄 관리자 전용)">↔️ 타 반 이동 · 합반</button>
+      </div>
       <div class="row" style="margin-top:8px">
         <label class="field" style="flex:1 1 170px">
           <span class="fl">보기</span>
@@ -811,6 +814,35 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
     <div class="modal-actions">
       <button type="button" class="btn ghost" data-close>취소</button>
       <button type="button" class="btn primary" id="bulk-confirm" disabled>추가</button>
+    </div>
+  </div>
+</div>
+
+<!-- 타 반 이동·합반 (총괄 관리자 전용) -->
+<div class="backdrop" id="modal-transfer" role="dialog" aria-modal="true" aria-labelledby="transfer-title">
+  <div class="modal">
+    <h2 id="transfer-title">↔️ 타 반 이동 · 합반</h2>
+    <p class="sub">신우 정보와 지난 출석 기록을 다른 반으로 옮깁니다. 총괄 관리자만 쓸 수 있습니다.</p>
+    <div class="row">
+      <label class="field" style="flex:1 1 150px"><span class="fl">원본 반 (여기서 옮김)</span><select id="tr-from"></select></label>
+      <label class="field" style="flex:1 1 150px"><span class="fl">대상 반 (여기로 옮김)</span><select id="tr-to"></select></label>
+    </div>
+    <div class="seg2" id="tr-mode">
+      <label class="on"><input type="radio" name="tr-mode" value="pick" checked>개별 전출</label>
+      <label><input type="radio" name="tr-mode" value="all">반 합반 (전체)</label>
+    </div>
+    <div class="row" style="margin-bottom:6px">
+      <span class="cap" id="tr-list-count"></span>
+      <button type="button" class="btn sm" id="tr-sel-all">전체 선택</button>
+      <button type="button" class="btn sm" id="tr-sel-none">선택 해제</button>
+    </div>
+    <ul class="mlist" id="tr-list" style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--bg)"></ul>
+    <div class="empty hidden" id="tr-empty"></div>
+    <label class="chk" style="margin-top:10px"><input type="checkbox" id="tr-att" checked> 기존 출석 기록도 함께 이동</label>
+    <div class="preview" id="tr-summary">명단을 불러오는 중입니다.</div>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" data-close>닫기</button>
+      <button type="button" class="btn primary" id="tr-run" disabled>이동하기</button>
     </div>
   </div>
 </div>
@@ -3341,6 +3373,349 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
       }, false);
   }
 
+  /* ===================== 타 반 이동·합반 (총괄 관리자 전용) =====================
+     A반 신우(선택한 사람 또는 전원)의 members 문서와 그동안의 출석 기록을
+     B반으로 옮긴다. Firestore 보안 규칙상 6개 반을 모두 읽고 쓸 수 있는
+     총괄 관리자만 쓸 수 있다(규칙 수정 불필요). memberId를 그대로 유지해야
+     출석 records[memberId] 와 계속 연결되므로 문서를 복사한 뒤 원본을 지운다. */
+  var TR = {
+    from: '', to: '', mode: 'pick', picked: {},
+    members: [], bMembers: [], attDocs: null,
+    loading: false, busy: false
+  };
+
+  function canTransferRooms() { return cloudReady() && !!CLOUD.user && CLOUD.role === 'admin'; }
+
+  function trSortMembers(a, b) {
+    if ((a.order || 0) !== (b.order || 0)) return (a.order || 0) - (b.order || 0);
+    var ga = a.group || '힣', gb = b.group || '힣';
+    if (ga !== gb) return ga.localeCompare(gb, 'ko');
+    return a.name.localeCompare(b.name, 'ko');
+  }
+
+  function trPickedIds() {
+    var out = [];
+    TR.members.forEach(function (m) { if (TR.picked[m.id]) out.push(m.id); });
+    return out;
+  }
+
+  /* 원본/대상 반 선택 상자: 6개 반 중에서만 고르고, 같은 반은 고를 수 없다 */
+  function renderTrRooms() {
+    var fromSel = $('tr-from'), toSel = $('tr-to');
+    if (!fromSel || !toSel) return;
+    fromSel.innerHTML = ROOMS.map(function (r) {
+      return '<option value="' + escapeHtml(r.id) + '">' + escapeHtml(r.name) + '</option>';
+    }).join('');
+    fromSel.value = TR.from;
+    toSel.innerHTML = ROOMS.filter(function (r) { return r.id !== TR.from; }).map(function (r) {
+      return '<option value="' + escapeHtml(r.id) + '">' + escapeHtml(r.name) + '</option>';
+    }).join('');
+    if (!TR.to || TR.to === TR.from) TR.to = toSel.options.length ? toSel.value : '';
+    toSel.value = TR.to;
+  }
+
+  function setTrMode(mode) {
+    TR.mode = (mode === 'all') ? 'all' : 'pick';
+    if (TR.mode === 'all') {
+      TR.picked = {};
+      TR.members.forEach(function (m) { TR.picked[m.id] = true; });
+    } else {
+      TR.picked = {};
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('#tr-mode label'), function (lb) {
+      var inp = lb.querySelector('input');
+      if (inp) inp.checked = !!inp && inp.value === TR.mode;
+      lb.classList.toggle('on', !!inp && inp.value === TR.mode);
+    });
+    renderTransferList();
+  }
+
+  function openTransferModal() {
+    if (!canTransferRooms()) { toast('총괄 관리자 계정으로 로그인해야 타 반 이동·합반을 쓸 수 있습니다.'); return; }
+    TR.from = ROOM_KEY;
+    TR.to = '';
+    TR.picked = {};
+    TR.mode = 'pick';
+    TR.members = [];
+    TR.bMembers = [];
+    TR.attDocs = null;
+    TR.loading = true;
+    renderTrRooms();
+    setTrMode('pick');
+    $('tr-att').checked = true;
+    $('tr-run').disabled = true;
+    $('tr-summary').textContent = '명단을 불러오는 중입니다.';
+    openModal('modal-transfer');
+    loadTransferData();
+  }
+
+  function loadTransferData() {
+    if (!canTransferRooms()) return;
+    var from = TR.from, to = TR.to;
+    if (!from || !to || from === to) {
+      TR.loading = false;
+      renderTransferList();
+      return;
+    }
+    TR.loading = true;
+    renderTransferList();
+    $('tr-summary').textContent = '명단과 출석 기록을 불러오는 중입니다.';
+    var base = CLOUD.db.collection('rooms');
+    Promise.all([
+      base.doc(from).collection(MEMBERS_COL).get(),
+      base.doc(to).collection(MEMBERS_COL).get(),
+      base.doc(from).collection(ATTENDANCE_COL).get()
+    ]).then(function (res) {
+      if (TR.from !== from || TR.to !== to) return;   /* 불러오는 사이 반을 바꿈 */
+      TR.members = res[0].docs.map(mapCloudMember).filter(function (m) { return !!m.name; }).sort(trSortMembers);
+      TR.bMembers = res[1].docs.map(mapCloudMember).filter(function (m) { return !!m.name; });
+      TR.attDocs = res[2].docs.map(function (d) { return { id: d.id, data: d.data() || {} }; });
+      TR.loading = false;
+      /* 아직 고르지 않았으면 전원을 골라 둔다 (합반 모드는 전원 고정) */
+      if (TR.mode === 'all') {
+        TR.picked = {};
+        TR.members.forEach(function (m) { TR.picked[m.id] = true; });
+      }
+      renderTransferList();
+    }).catch(function (err) {
+      if (TR.from !== from || TR.to !== to) return;
+      TR.loading = false;
+      TR.attDocs = null;
+      renderTransferList();
+      if (window.console) console.warn('transfer load failed', (err && err.code) || '', err && err.message);
+      $('tr-summary').textContent = '반 자료를 불러오지 못했습니다. (' + ((err && err.code) || 'error') + ')';
+    });
+  }
+
+  function renderTransferList() {
+    var ul = $('tr-list'), empty = $('tr-empty'), cnt = $('tr-list-count');
+    if (!ul || !empty) return;
+    if (TR.loading) {
+      ul.innerHTML = '';
+      empty.classList.remove('hidden');
+      empty.innerHTML = '<strong>불러오는 중…</strong>잠시만 기다려 주세요.';
+      if (cnt) cnt.textContent = '';
+      $('tr-run').disabled = true;
+      return;
+    }
+    if (!TR.members.length) {
+      ul.innerHTML = '';
+      empty.classList.remove('hidden');
+      empty.innerHTML = '<strong>원본 반에 등록된 신우가 없습니다</strong>옮길 신우가 없습니다.';
+      if (cnt) cnt.textContent = '0명';
+      $('tr-run').disabled = true;
+      $('tr-summary').textContent = '옮길 신우가 없습니다.';
+      return;
+    }
+    empty.classList.add('hidden');
+    empty.innerHTML = '';
+    ul.innerHTML = TR.members.map(function (m) {
+      var meta = [m.group, m.role].filter(function (x) { return !!x; }).join(' · ');
+      var on = !!TR.picked[m.id];
+      return '<li><label class="chk" style="border:0;background:transparent;padding:7px 0;width:100%">'
+        + '<input type="checkbox" data-tr-id="' + escapeHtml(m.id) + '"' + (on ? ' checked' : '')
+        + (TR.mode === 'all' ? ' disabled' : '') + '>'
+        + '<span class="nm">' + escapeHtml(m.name) + '</span>'
+        + (meta ? '<span class="ct">' + escapeHtml(meta) + '</span>' : '')
+        + '</label></li>';
+    }).join('');
+    $('tr-sel-all').disabled = TR.mode === 'all';
+    $('tr-sel-none').disabled = TR.mode === 'all';
+    updateTransferCount();
+    renderTransferSummary();
+  }
+
+  function updateTransferCount() {
+    var cnt = $('tr-list-count');
+    if (!cnt) return;
+    if (!TR.members.length) { cnt.textContent = ''; return; }
+    cnt.textContent = trPickedIds().length + ' / ' + TR.members.length + '명 선택';
+  }
+
+  /* 원본 반 출석 문서 중 고른 신우의 기록만 골라 옮길 계획을 만든다 */
+  function trPlanFromDocs(docs, ids) {
+    var set = {};
+    ids.forEach(function (id) { set[id] = true; });
+    var plan = { docs: [], count: 0, records: 0 };
+    (docs || []).forEach(function (d) {
+      var data = d.data || {};
+      var recs = data.records || {};
+      var hit = {};
+      Object.keys(recs).forEach(function (id) { if (set[id]) { hit[id] = recs[id]; plan.records++; } });
+      if (!Object.keys(hit).length) return;
+      var rest = Object.keys(recs).filter(function (id) { return !set[id]; });
+      plan.docs.push({
+        id: d.id,
+        date: data.date || String(d.id).split('_')[0] || '',
+        meeting: data.meeting || String(d.id).split('_').slice(1).join('_') || '',
+        hit: hit,
+        rest: rest
+      });
+      plan.count++;
+    });
+    return plan;
+  }
+
+  function trPlan() { return trPlanFromDocs(TR.attDocs || [], trPickedIds()); }
+
+  function trDupNames(ids) {
+    var set = {};
+    ids.forEach(function (id) { set[id] = true; });
+    var names = {};
+    TR.members.forEach(function (m) { if (set[m.id]) names[m.name] = true; });
+    var dup = [];
+    TR.bMembers.forEach(function (m) { if (names[m.name] && dup.indexOf(m.name) < 0) dup.push(m.name); });
+    return dup;
+  }
+
+  function renderTransferSummary() {
+    var sum = $('tr-summary'), run = $('tr-run');
+    if (!sum || !run) return;
+    if (TR.loading) return;
+    var ids = trPickedIds();
+    if (!ids.length) {
+      sum.textContent = TR.members.length ? '옮길 신우를 선택해 주세요.' : '옮길 신우가 없습니다.';
+      run.disabled = true;
+      return;
+    }
+    var parts = ['<b>' + ids.length + '명</b>을 <b>' + escapeHtml(roomName(TR.from)) + '</b> → <b>'
+      + escapeHtml(roomName(TR.to)) + '</b>로 옮깁니다.'];
+    if ($('tr-att').checked) {
+      var p = trPlan();
+      parts.push(p.count
+        ? '출석 기록은 ' + p.count + '개 모임 · ' + p.records + '건을 함께 옮깁니다.'
+        : '옮길 출석 기록은 없습니다.');
+    } else {
+      parts.push('출석 기록은 옮기지 않습니다. (지난 기록은 원본 반에 남습니다)');
+    }
+    var dup = trDupNames(ids);
+    if (dup.length) parts.push('대상 반에 같은 이름이 있습니다: ' + escapeHtml(dup.join(', ')) + ' (그대로 추가됩니다)');
+    sum.innerHTML = parts.join('<br>');
+    run.disabled = !!(TR.busy);
+  }
+
+  function runTransfer() {
+    if (!canTransferRooms()) { toast('총괄 관리자 권한이 필요합니다.'); return; }
+    if (TR.busy || TR.loading) return;
+    var ids = trPickedIds();
+    if (!ids.length) { toast('옮길 신우를 선택해 주세요.'); return; }
+    if (!TR.to || TR.to === TR.from) { toast('대상 반을 골라 주세요.'); return; }
+    var set = {};
+    ids.forEach(function (id) { set[id] = true; });
+    var members = TR.members.filter(function (m) { return set[m.id]; });
+    var plan = $('tr-att').checked ? trPlan() : { docs: [], count: 0, records: 0 };
+    var from = TR.from, to = TR.to;
+    var names = members.map(function (m) { return m.name; });
+    var nameText = names.slice(0, 8).join(', ') + (names.length > 8 ? ' 외 ' + (names.length - 8) + '명' : '');
+    confirmModal('타 반 이동',
+      '‘' + roomName(from) + '’ 반의 신우 ' + members.length + '명(' + nameText + ')을 ‘' + roomName(to) + '’ 반으로 옮깁니다.\n'
+      + (plan.count ? '출석 기록 ' + plan.count + '개 모임 · ' + plan.records + '건도 함께 옮깁니다.\n' : '출석 기록은 옮기지 않습니다.\n')
+      + '옮긴 신우는 원본 반의 명단·출석에서 빠지고 대상 반에 그대로 추가됩니다.\n되돌리려면 반대 방향으로 다시 옮기면 됩니다.',
+      '이동', function () { commitTransfer(from, to, members, plan); }, false);
+  }
+
+  function commitTransfer(from, to, members, plan) {
+    if (!canTransferRooms()) { toast('총괄 관리자 권한이 필요합니다.'); return; }
+    if (TR.busy) return;
+    TR.busy = true;
+    $('tr-run').disabled = true;
+    var db = CLOUD.db;
+    var FV = window.firebase.firestore.FieldValue;
+    var base = db.collection('rooms');
+    var fromMem = base.doc(from).collection(MEMBERS_COL);
+    var toMem = base.doc(to).collection(MEMBERS_COL);
+    var fromAtt = base.doc(from).collection(ATTENDANCE_COL);
+    var toAtt = base.doc(to).collection(ATTENDANCE_COL);
+    var ids = members.map(function (m) { return m.id; });
+    var setIds = {};
+    ids.forEach(function (id) { setIds[id] = true; });
+
+    /* 쓰기 직전에 원본 반 출석 문서를 다시 읽어 최신 기록까지 옮긴다 */
+    fromAtt.get().then(function (snap) {
+      var docs = snap.docs.map(function (d) { return { id: d.id, data: d.data() || {} }; });
+      var freshPlan = plan.count ? trPlanFromDocs(docs, ids) : { docs: [], count: 0, records: 0 };
+      var nextOrder = 0;
+      TR.bMembers.forEach(function (b) { if (typeof b.order === 'number' && b.order >= nextOrder) nextOrder = b.order + 1; });
+
+      var ops = [];
+      /* 1) 대상 반으로 명단 복사 (memberId 유지) */
+      members.forEach(function (m, i) {
+        var payload = memberCloudData(m, nextOrder + i);
+        payload.transferredFrom = from;
+        payload.transferredAt = nowISO();
+        ops.push(function (b) { b.set(toMem.doc(m.id), payload, { merge: true }); });
+      });
+      /* 2) 출석 기록 병합 — 대상 반의 다른 신우 기록은 건드리지 않는다 */
+      if (freshPlan.count) {
+        freshPlan.docs.forEach(function (d) {
+          ops.push(function (b) {
+            b.set(toAtt.doc(d.id), {
+              date: d.date, meeting: d.meeting, room: to, records: d.hit,
+              updatedAt: nowISO(), updatedBy: cloudEmail(), transferredFrom: from
+            }, { merge: true });
+          });
+          if (d.rest.length) {
+            var del = {};
+            Object.keys(d.hit).forEach(function (id) { del['records.' + id] = FV.delete(); });
+            ops.push(function (b) { b.update(fromAtt.doc(d.id), del); });
+          } else {
+            ops.push(function (b) { b.delete(fromAtt.doc(d.id)); });
+          }
+        });
+      }
+      /* 3) 원본 반에서 명단 삭제 (맨 마지막 — 중간에 실패해도 명단이 사라지지 않게) */
+      members.forEach(function (m) {
+        ops.push(function (b) { b.delete(fromMem.doc(m.id)); });
+      });
+
+      var CHUNK = 400;   /* Firestore 한 배치 최대 500건 */
+      var chain = Promise.resolve();
+      for (var i = 0; i < ops.length; i += CHUNK) {
+        (function (part) {
+          chain = chain.then(function () {
+            var b = db.batch();
+            part.forEach(function (fn) { fn(b); });
+            return b.commit();
+          });
+        })(ops.slice(i, i + CHUNK));
+      }
+      return chain.then(function () {
+        TR.busy = false;
+        closeModal('modal-transfer');
+        TR.picked = {};
+        TR.members = [];
+        TR.attDocs = null;
+        TR.bMembers = [];
+        state.meta.cloudSyncedAt = nowISO();
+        /* 화면에 열려 있는 반이 원본이면 그 반에서 옮긴 신우를 지운다 */
+        if (ROOM_KEY === from) {
+          state.members = state.members.filter(function (m) { return !setIds[m.id]; });
+          Object.keys(state.records).forEach(function (k) {
+            Object.keys(state.records[k]).forEach(function (id) { if (setIds[id]) delete state.records[k][id]; });
+            if (!Object.keys(state.records[k]).length) delete state.records[k];
+          });
+          if (typeof CLOUD.cloudMembers === 'number') CLOUD.cloudMembers = Math.max(0, CLOUD.cloudMembers - members.length);
+        }
+        save();
+        if (ROOM_KEY === from || ROOM_KEY === to) { subscribeMembers(); subscribeAttendance(); }
+        renderCloudStatus();
+        renderAll();
+        toast('신우 ' + members.length + '명'
+          + (freshPlan.count ? ' · 출석 기록 ' + freshPlan.count + '개 모임(' + freshPlan.records + '건)' : '')
+          + '을 ‘' + roomName(to) + '’ 반으로 옮겼습니다.');
+        refreshCloudStatus();
+      });
+    }).catch(function (err) {
+      TR.busy = false;
+      $('tr-run').disabled = false;
+      var code = (err && err.code) || 'error';
+      if (window.console) console.warn('transfer failed', code, err && err.message);
+      toast('이동을 마치지 못했습니다. (' + code + ') 일부만 옮겨졌을 수 있으니 명단을 확인해 주세요.');
+      TR.from = from; TR.to = to;
+      loadTransferData();
+    });
+  }
+
   /* 반 담임 교사·대표신우 지정 (rooms/{roomId}/leaders/{email}) */
   function addLeader(box) {
     if (!canManageLeaders()) { toast('담임 교사 또는 총괄 관리자만 지정할 수 있습니다.'); return; }
@@ -4134,6 +4509,42 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
     $('btn-sample').addEventListener('click', insertSample);
     $('btn-sample-clear').addEventListener('click', clearSamples);
     $('btn-member-csv').addEventListener('click', exportMemberCSV);
+
+    /* 타 반 이동·합반 */
+    $('btn-transfer').addEventListener('click', openTransferModal);
+    $('tr-from').addEventListener('change', function () {
+      TR.from = $('tr-from').value;
+      TR.picked = {};
+      renderTrRooms();
+      loadTransferData();
+    });
+    $('tr-to').addEventListener('change', function () {
+      TR.to = $('tr-to').value;
+      loadTransferData();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#tr-mode input'), function (inp) {
+      inp.addEventListener('change', function () { if (inp.checked) setTrMode(inp.value); });
+    });
+    $('tr-list').addEventListener('change', function (e) {
+      var box = e.target.closest ? e.target.closest('input[data-tr-id]') : null;
+      if (!box) return;
+      var id = box.getAttribute('data-tr-id');
+      if (box.checked) TR.picked[id] = true; else delete TR.picked[id];
+      updateTransferCount();
+      renderTransferSummary();
+    });
+    $('tr-sel-all').addEventListener('click', function () {
+      if (TR.mode === 'all') return;
+      TR.members.forEach(function (m) { TR.picked[m.id] = true; });
+      renderTransferList();
+    });
+    $('tr-sel-none').addEventListener('click', function () {
+      if (TR.mode === 'all') return;
+      TR.picked = {};
+      renderTransferList();
+    });
+    $('tr-att').addEventListener('change', renderTransferSummary);
+    $('tr-run').addEventListener('click', runTransfer);
     $('mem-list').addEventListener('click', function (e) {
       var btn = e.target.closest('button[data-mem-act]');
       if (!btn) return;
