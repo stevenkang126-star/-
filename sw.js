@@ -1,5 +1,5 @@
-/* 신우회 출석부 - 오프라인 실행용 서비스 워커 (v6: 담임 교사 호칭 통일) */
-var CACHE_NAME = 'sinyuhoe-attendance-v6';
+/* 신우회 출석부 - 오프라인 실행용 서비스 워커 (v7: 대표신우 신우 등록·명단 관리) */
+var CACHE_NAME = 'sinyuhoe-attendance-v7';
 var ASSETS = [
   './',
   './index.html',

@@ -274,8 +274,8 @@ body.signed-out .app-header,body.signed-out .wrap,body.signed-out .bnav{display:
 body.member-mode [data-view="attend"],body.member-mode [data-view="members"],body.member-mode [data-view="stats"],body.member-mode [data-view="backup"]{display:none !important}
 /* 반 담임 교사: 출석·명단·통계·기도제목 (총괄 전용 백업만 숨김) */
 body.is-teacher [data-view="backup"]{display:none !important}
-/* 반 대표신우: 출석 체크 + 기도제목만 */
-body.is-rep [data-view="members"],body.is-rep [data-view="stats"],body.is-rep [data-view="backup"]{display:none !important}
+/* 반 대표신우: 출석 체크·신우 명단 + 기도제목 (통계·백업은 숨김) */
+body.is-rep [data-view="stats"],body.is-rep [data-view="backup"]{display:none !important}
 /* 관리자 전용 요소 */
 body:not(.is-admin) .admin-only{display:none !important}
 /* 교사·총괄: 이 반 교사/대표신우 관리 카드 */
@@ -439,7 +439,7 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
   <!-- ============ 출석 체크 ============ -->
   <section id="view-attend" class="view">
     <div class="notice teacher-only" style="margin-bottom:10px">🧑‍🏫 <b>반 담임 교사</b> 화면입니다. 이 반의 명단·출석·통계·기도제목을 모두 관리할 수 있고, 대표신우를 지정·해제할 수 있습니다. (반별 링크·백업은 총괄 관리자만 볼 수 있습니다)</div>
-    <div class="notice rep-only" style="margin-bottom:10px">🙋 <b>대표신우</b> 화면입니다. 이름·목장·입대일·전역 D-day·생일과 출석 상태를 함께 보고 출석을 체크할 수 있습니다. 명단 편집은 담임 교사가 합니다.</div>
+    <div class="notice rep-only" style="margin-bottom:10px">🙋 <b>대표신우</b> 화면입니다. 이름·목장·입대일·전역 D-day·생일과 출석 상태를 함께 보고 출석을 체크할 수 있습니다. ‘신우 명단’ 탭에서 신우 등록·명단 관리를 할 수 있습니다. (담임 교사·대표신우 지정과 통계·백업은 담임 교사·총괄 관리자만 합니다)</div>
     <div class="card no-print">
       <div class="row">
         <label class="field" style="flex:1 1 150px">
@@ -735,7 +735,7 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
       <ul class="tip" style="padding-left:18px;margin:0">
         <li><b>출석 체크</b>: 날짜와 모임을 고르고 신우별로 출석·결석·사유를 누르면 바로 저장됩니다. 같은 버튼을 다시 누르면 취소됩니다.</li>
         <li><b>반(부대)</b>: 이 앱은 6개 반으로 나뉘어 있습니다. 위 🔗 반별 전용 링크를 각 반에 보내면, 그 링크로 들어온 사람은 그 반의 기도제목만 봅니다.</li>
-        <li><b>담임 교사·대표신우</b>: 위 👥 카드에서 그 반의 구글 이메일을 <b>담임 교사</b> 또는 <b>대표신우</b>로 지정합니다. 담임 교사는 자기 반의 출석·명단·통계·기도제목을 관리하고 대표신우를 지정하며, 대표신우는 출석 체크와 기도제목을 봅니다. 누른 출석은 클라우드에 바로 저장되어 서로 실시간으로 보입니다.</li>
+        <li><b>담임 교사·대표신우</b>: 위 👥 카드에서 그 반의 구글 이메일을 <b>담임 교사</b> 또는 <b>대표신우</b>로 지정합니다. 담임 교사는 자기 반의 출석·명단·통계·기도제목을 관리하고 대표신우를 지정하며, 대표신우는 출석 체크와 신우 등록·명단 관리를 합니다. 누른 출석은 클라우드에 바로 저장되어 서로 실시간으로 보입니다.</li>
         <li><b>기도제목</b>: ‘기도제목 추가’에서 신우를 고르면 그 신우의 기도제목으로 묶입니다. 명단에 없는 이름도 직접 적을 수 있습니다. 응답을 받으면 ‘응답 체크’를 눌러 감사로 표시하고, ‘전체·기도 중·응답됨’과 신우별로 모아 볼 수 있습니다.</li>
         <li><b>사유</b>: 출장·당직·휴가 등으로 못 오신 경우. 옆의 ‘메모’에 사유를 적어 두세요. 출석률 계산에서 빠집니다.</li>
         <li><b>명단</b>: 여러 명을 한 번에 등록할 때는 ‘일괄 등록’에 이름을 줄바꿈으로 붙여넣으면 됩니다.</li>
@@ -1411,7 +1411,7 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
     var role = CLOUD.role;
     if (!role || role === 'admin') return true;
     if (role === 'teacher') return view !== 'backup';
-    if (role === 'rep') return view === 'attend' || view === 'prayers';
+    if (role === 'rep') return view === 'attend' || view === 'members' || view === 'prayers';
     return view === 'prayers';
   }
 
@@ -1871,7 +1871,7 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
   }
 
   function openMemberModal(id) {
-    if (!canEditMembers()) { toast('명단은 총괄 관리자와 담임 교사만 편집할 수 있습니다.'); return; }
+    if (!canEditMembers()) { toast('명단은 총괄 관리자·담임 교사·대표신우만 편집할 수 있습니다.'); return; }
     editMemberId = id || '';
     var m = id ? findMember(id) : null;
     $('member-modal-title').textContent = m ? '신우 정보 수정' : '신우 등록';
@@ -1962,7 +1962,7 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
   }
 
   function deleteMember(id) {
-    if (!canEditMembers()) { toast('명단은 총괄 관리자와 담임 교사만 편집할 수 있습니다.'); return; }
+    if (!canEditMembers()) { toast('명단은 총괄 관리자·담임 교사·대표신우만 편집할 수 있습니다.'); return; }
     var m = findMember(id);
     if (!m) return;
     var used = 0;
@@ -2012,7 +2012,7 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
   ];
 
   function insertSample() {
-    if (!canEditMembers()) { toast('명단은 총괄 관리자와 담임 교사만 편집할 수 있습니다.'); return; }
+    if (!canEditMembers()) { toast('명단은 총괄 관리자·담임 교사·대표신우만 편집할 수 있습니다.'); return; }
     var run = function () {
       var added = 0;
       SAMPLES.forEach(function (row) {
@@ -2230,7 +2230,7 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
   }
 
   function openBulkModal() {
-    if (!canEditMembers()) { toast('명단은 총괄 관리자와 담임 교사만 편집할 수 있습니다.'); return; }
+    if (!canEditMembers()) { toast('명단은 총괄 관리자·담임 교사·대표신우만 편집할 수 있습니다.'); return; }
     bulkMode = 'names';
     bulkModeTouched = false;
     $('bulk-text').value = '';
@@ -3021,8 +3021,8 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
       (CLOUD.role === 'admin' || CLOUD.role === 'teacher' || CLOUD.role === 'rep');
   }
 
-  /* 명단 편집: 총괄 관리자 · 반 담임 교사 (대표신우는 읽기만) */
-  function canEditMembers() { return !CLOUD.role || CLOUD.role === 'admin' || CLOUD.role === 'teacher'; }
+  /* 명단 편집: 총괄 관리자 · 반 담임 교사 · 반 대표신우 */
+  function canEditMembers() { return !CLOUD.role || CLOUD.role === 'admin' || CLOUD.role === 'teacher' || CLOUD.role === 'rep'; }
 
   function subscribeCloudData() {
     if (!cloudReady() || !CLOUD.user || !ROOM_KEY) return;
@@ -3201,7 +3201,7 @@ body.pick-room .gate,body.pick-room .app-header,body.pick-room .wrap,body.pick-r
       if (tip) {
         tip.innerHTML = '지금 반: <b>' + escapeHtml(roomLabel()) + '</b><br>'
           + (admin
-            ? '담임 교사는 이 반의 출석·명단·통계·기도제목을 관리하고 대표신우를 지정합니다. 대표신우는 출석 체크와 기도제목을 봅니다.'
+            ? '담임 교사는 이 반의 출석·명단·통계·기도제목을 관리하고 대표신우를 지정합니다. 대표신우는 출석 체크와 신우 등록·명단 관리를 합니다.'
             : '담임 교사는 대표신우만 지정·해제할 수 있습니다. (담임 교사 변경은 총괄 관리자만)');
       }
       var ul = box.querySelector('[data-lead-list]');
