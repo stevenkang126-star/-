@@ -36,6 +36,21 @@
   - 🌐 **전체 공유** — 그 반 신우들이 함께 보고 기도합니다.
   - 🔒 **리더에게만 비공개** — 나와 총괄 관리자만 봅니다.
 
+## 공지 · 참석 투표 (v9)
+
+반마다 **공지사항**과 **예배·모임 참석 투표**를 올리고 함께 볼 수 있습니다.
+
+1. **공지·투표 탭**: 상단 탭 또는 하단 내비의 `📢 공지`로 엽니다. 모든 역할(총괄 관리자·담임 교사·대표신우·일반 신우)에게 열립니다.
+2. **신우 기본 화면**: 일반 신우가 링크로 들어오면 **공지·투표** 화면이 먼저 열립니다. (기도제목은 바로 옆 탭)
+3. **공지 작성(리더)**: `+ 공지 작성` → 제목·내용(줄바꿈 그대로 보임) → `📌 상단 고정`을 체크하면 맨 위에 고정됩니다. 수정·삭제·고정/해제도 리더만 할 수 있습니다.
+4. **투표 만들기(리더)**: `+ 투표 만들기` → 원터치 프리셋 **예배 참석**(`1부 예배`, `2부 예배`, `불참`) 또는 **모임 참석**(`참석`, `불참`, `미정`) → 항목 자유 추가·삭제 → `복수 선택 허용`, `마감 일시(선택)`, `신우에게 투표자 명단 공개(기본 비공개)`를 고르고 만들기.
+5. **신우 투표**: 항목별 득표수·비율 막대바, `N명 참여`, `진행중`/`마감` 배지를 보고, 단일 선택(라디오)·복수 선택(체크박스) + 이름(Google 이름이 기본, 수정 가능) + 한마디/사유(선택, 예: 당직·휴가)를 적어 `투표하기`. 이미 투표했으면 `투표 수정`·`투표 취소`가 보입니다. 마감(직접 마감 또는 마감 일시 경과)되면 투표 버튼이 비활성화됩니다.
+6. **리더 관리**: 항목별 `명단 보기`(이름·메모)와 `명단 복사`(카톡 공유용 텍스트), 투표 전체 `📋 투표 명단 복사`, `마감`/`다시 열기`, `삭제`(하위 votes 문서도 함께 정리). 진행 중인 투표는 위에, 마감된 투표는 아래 **지난 투표**(접기/펼치기)에 모입니다.
+7. **공지·투표 링크 공유(리더)**: 공지·투표 탭의 `🔗 공지·투표 링크 복사` → `https://stevenkang126-star.github.io/-/?room={반}&view=notices`. 링크로 들어온 신우는 그 반의 공지·투표 화면을 바로 봅니다. (`?view=notices` 파라미터는 일반 신우 기본 화면과 같습니다)
+
+- Firestore: `rooms/{roomId}/announcements/{noticeId}` (제목·내용·고정·작성자·시각), `rooms/{roomId}/polls/{pollId}` (제목·설명·항목·복수선택·명단공개·마감일시·마감여부·작성자·시각), `rooms/{roomId}/polls/{pollId}/votes/{uid}` (uid·이메일·이름·선택 항목 인덱스 배열·한마디·시각).
+- 보안 규칙: `announcements`는 로그인한 사람 모두 읽기, 쓰기는 총괄 관리자·그 반 리더. `polls`도 같고, `votes`는 로그인한 사람 모두 읽기, 만들기·수정은 본인(`request.auth.uid == voteUid`)만, 삭제는 본인·총괄 관리자·그 반 리더.
+
 ## 기도제목 쓰는 법
 
 1. 자기 반 링크로 들어가 로그인하면 기도제목 화면이 열립니다.
@@ -92,6 +107,8 @@ const firebaseConfig = {
   - `rooms/{roomId}/members/{memberId}`: 명단 공유용 최소 정보. `name`, `group`, `role`, `enlistDate`, `dischargeDate`, `birthday`, `order`, `active`, `updatedAt` (연락처·비고는 올리지 않음).
   - `rooms/{roomId}/attendance/{날짜_모임}`: 날짜별 출석. `records.{memberId} = {status, note, updatedBy, updatedAt}`, `date`, `meeting`, `room`, `updatedAt`, `updatedBy`. 예: `2026-11-22_주일예배`.
   - `rooms/{roomId}/prayers/{prayerId}`: 기도제목. `authorUid`, `authorName`, `authorEmail`, `visibility`(`public`·`private`), `content`, `category`, `answered`, `answeredAt`, `createdAt`, `updatedAt`.
+  - `rooms/{roomId}/announcements/{noticeId}`: 공지. `title`, `body`, `pinned`, `authorUid`, `authorName`, `authorEmail`, `createdAt`, `updatedAt`.
+  - `rooms/{roomId}/polls/{pollId}`: 참석 투표. `title`, `description`, `options`(문자열 배열), `multi`, `showVoters`, `deadline`(`YYYY-MM-DDTHH:mm` 또는 빈 값), `closed`, `authorUid`, `authorName`, `authorEmail`, `createdAt`, `updatedAt`. 하위 `votes/{uid}`: `uid`, `email`, `displayName`, `choices`(선택 인덱스 배열), `note`, `updatedAt`.
   - `users/{userId}`: 계정별 설정 자리.
   - roomId: `701comm`, `mp`, `commhq`, `bonbu`, `band`, `140intel`
 - 보안 규칙 요약
@@ -99,6 +116,8 @@ const firebaseConfig = {
   - `members`: 읽기는 총괄 관리자·그 반 교사·대표신우, 쓰기는 총괄 관리자·그 반 담임 교사·그 반 대표신우.
   - `attendance`: 읽기·쓰기 모두 총괄 관리자·그 반 교사·대표신우.
   - `prayers`: 읽기는 `public` 글이거나 내 글, 또는 총괄 관리자. 쓰기·수정·삭제는 작성자 또는 총괄 관리자.
+  - `announcements`: 읽기는 로그인한 사람 모두. 쓰기·수정·삭제는 총괄 관리자 또는 그 반 리더(`isRoomLeader`).
+  - `polls`: 읽기는 로그인한 사람 모두. 쓰기·수정·삭제는 총괄 관리자 또는 그 반 리더. `polls/{pollId}/votes/{voteUid}`는 읽기 로그인한 사람 모두, 만들기·수정은 본인(`request.auth.uid == voteUid`)만, 삭제는 본인·총괄 관리자·그 반 리더.
 - 일반 신우는 규칙 때문에 전체 컬렉션을 구독할 수 없으므로, 앱은 `where('visibility','==','public')`과 `where('authorUid','==',내 uid)`를 각각 구독해 합칩니다. 교사·대표신우·총괄 관리자는 그 반 컬렉션을 구독합니다.
 - Google 로그인을 쓰려면 Firebase 콘솔의 **Authentication → Settings → 승인된 도메인**에 `stevenkang126-star.github.io`가 있어야 합니다.
 
@@ -106,5 +125,5 @@ const firebaseConfig = {
 
 - 실제 서비스 주소는 GitHub Pages의 `gh-pages` 브랜치에서 나옵니다.
 - `main`과 `gh-pages` 두 브랜치의 내용을 같게 유지합니다. `index.html`을 고친 뒤 두 브랜치에 모두 올리세요.
-- 앱을 한 번 설치한 기기는 서비스 워커 캐시를 씁니다. 새 버전을 올릴 때는 `sw.js`의 `CACHE_NAME`을 올려야 홈 화면 앱에도 반영됩니다. (v4: `sinyuhoe-attendance-v5`)
+- 앱을 한 번 설치한 기기는 서비스 워커 캐시를 씁니다. 새 버전을 올릴 때는 `sw.js`의 `CACHE_NAME`을 올려야 홈 화면 앱에도 반영됩니다. (v9: `sinyuhoe-attendance-v9`)
 - 폰에서는 앱을 완전히 닫았다 다시 열면 새 버전이 적용됩니다.

@@ -1,5 +1,5 @@
-/* 신우회 출석부 - 오프라인 실행용 서비스 워커 (v8: 타 반 이동·합반) */
-var CACHE_NAME = 'sinyuhoe-attendance-v8';
+/* 신우회 출석부 - 오프라인 실행용 서비스 워커 (v9: 공지·참석 투표) */
+var CACHE_NAME = 'sinyuhoe-attendance-v9';
 var ASSETS = [
   './',
   './index.html',
